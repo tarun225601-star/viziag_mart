@@ -114,7 +114,7 @@ class _MainHubScreenState extends State<MainHubScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<Widget> tabScreens = [
+    final tabScreens = [
       CustomerMarketplaceView(
         key: ValueKey('market_$_selectedTabIndex'),
         onError: _showErrorSnack,
@@ -266,8 +266,8 @@ class CustomerMarketplaceView extends StatefulWidget {
 }
 
 class _CustomerMarketplaceViewState extends State<CustomerMarketplaceView> {
-  List> _liveBroadcasts = [];
-  List> _filteredBroadcasts = [];
+  var _liveBroadcasts = [];
+  var _filteredBroadcasts = [];
   bool _isLoading = true;
   String _errorMessage = '';
   final TextEditingController _searchController = TextEditingController();
@@ -301,7 +301,7 @@ class _CustomerMarketplaceViewState extends State<CustomerMarketplaceView> {
         throw Exception('HTTP ${res.statusCode}: ${res.body}');
       }
 
-      final List> loadedList = [];
+      var loadedList = [];
       if (res.body != 'null' && res.body.trim().isNotEmpty) {
         final decoded = json.decode(res.body);
         final int currentTime = DateTime.now().millisecondsSinceEpoch;
@@ -647,10 +647,10 @@ class _VendorDashboardPortalViewState extends State<VendorDashboardPortalView> {
   bool _isVideoSelected = false;
 
   String _selectedServiceMode = 'होम डिलीवरी + दुकान से पिकअप दोनों उपलब्ध';
-  final List<String> _serviceOptions = [
+  final _serviceOptions = [
     'होम डिलीवरी + दुकान से पिकअप दोनों उपलब्ध',
     'केवल दुकान से पिकअप (Self Pickup Only)',
-    'केवल होम डिलीवरी (Home Delivery Only)'
+    'केवल होम डिलीवरी (Home Delivery Only)',
   ];
 
   int _vendorWalletBalance = 500;
