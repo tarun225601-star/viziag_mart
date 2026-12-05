@@ -1392,7 +1392,7 @@ class _MartHomeScreenState extends State<MartHomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
-                      initialValue: ord.status,
+                      Value: ord.status,
                       decoration: const InputDecoration(
                         labelText: 'Batch / Tempo Status',
                         isDense: true,
