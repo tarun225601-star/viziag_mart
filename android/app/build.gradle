@@ -20,7 +20,7 @@ android {
 
     defaultConfig {
         applicationId "com.example.viziagmart"
-        minSdkVersion flutter.minSdkVersion
+        minSdkVersion 21
         targetSdkVersion flutter.targetSdkVersion
         versionCode 1
         versionName "1.0.0"
@@ -40,5 +40,4 @@ flutter {
 dependencies {
 }
 
-// यह लाइन सबसे नीचे होना बहुत जरूरी है ताकि google-services.json फाइल काम करे
 apply plugin: 'com.google.gms.google-services'
