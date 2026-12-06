@@ -18,30 +18,41 @@ jobs:
           flutter-version: '3.24.5'
           channel: 'stable'
 
+      - name: Cache Pub & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-flutter-gradle-${{ hashFiles('**/pubspec.lock', '**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-gradle-
+
       - name: Get Dependencies
         run: flutter pub get
 
-      - name: Ensure Android Project & Resources
+      - name: Fix Android SDK & Kotlin Version
         run: |
-          if [ ! -d "android" ]; then
-            flutter create . --platforms=android
-          fi
           if [ -f "android/app/build.gradle" ]; then
             sed -i 's/minSdkVersion .*/minSdkVersion 21/' android/app/build.gradle
             sed -i 's/minSdk = .*/minSdk = 21/' android/app/build.gradle
           fi
-          mkdir -p android/app/src/main/res/values
-          echo '<resources><style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar"><item name="android:windowBackground">@android:color/white</item></style><style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar"><item name="android:windowBackground">@android:color/white</item></style></resources>' > android/app/src/main/res/values/styles.xml
-          python3 -c "import os,zlib,struct; raw=b'\x00\xff\xff\xff'; c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff); png=b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''); [os.makedirs(f'android/app/src/main/res/{d}',exist_ok=True) or open(f'android/app/src/main/res/{d}/ic_launcher.png','wb').write(png) for d in ['mipmap-mdpi','mipmap-hdpi','mipmap-xhdpi','mipmap-xxhdpi','mipmap-xxxhdpi']]"
+          if [ -f "android/build.gradle" ]; then
+            sed -i "s/ext.kotlin_version = .*/ext.kotlin_version = '1.9.24'/" android/build.gradle
+          fi
+          if [ -f "android/settings.gradle" ]; then
+            sed -i -E 's/(id "org.jetbrains.kotlin.android" version ")[^"]+(")/\11.9.24\2/g' android/settings.gradle
+            sed -i -E "s/(id 'org.jetbrains.kotlin.android' version ')[^']+(')/\11.9.24\2/g" android/settings.gradle
+          fi
 
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release --no-tree-shake-icons
         env:
-          ORG_GRADLE_PROJECT_jvmargs: "-Xmx4g -XX:MaxMetaspaceSize=512m"
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx2560m -XX:MaxMetaspaceSize=512m"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          
