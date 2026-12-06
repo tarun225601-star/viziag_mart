@@ -1,17 +1,26 @@
 import 'dart:async';
-import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-void main() {
+const FirebaseOptions kViziagMartFirebaseOptions = FirebaseOptions(
+  apiKey: 'AIzaSyCzDiHEh7mmDVJqk2EvbsNGYa6POks4FE',
+  appId: '1:335927019140:android:c7730be6057ad18036a401',
+  messagingSenderId: '335927019140',
+  projectId: 'viziagmart',
+  storageBucket: 'viziagmart.appspot.com',
+);
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ViziagMartChatApp());
+  try {
+    await Firebase.initializeApp(options: kViziagMartFirebaseOptions);
+  } catch (_) {}
+  runApp(const ViziagMartFirebaseApp());
 }
 
-class ViziagMartChatApp extends StatelessWidget {
-  const ViziagMartChatApp({super.key});
+class ViziagMartFirebaseApp extends StatelessWidget {
+  const ViziagMartFirebaseApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -23,650 +32,637 @@ class ViziagMartChatApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFF1B5E20),
         scaffoldBackgroundColor: const Color(0xFFF7F9FC),
       ),
-      home: const MainChatAndAdminScreen(),
+      home: const MartFirebaseScreen(),
     );
   }
 }
 
-class OrderLineItem {
+class QtyOption {
+  final String label;
+  final double kgEquivalent;
+  final String unitType;
+
+  const QtyOption({
+    required this.label,
+    required this.kgEquivalent,
+    required this.unitType,
+  });
+}
+
+const List<QtyOption> kWeightOptions = [
+  QtyOption(label: '50 ग्राम', kgEquivalent: 0.05, unitType: 'kg'),
+  QtyOption(label: '100 ग्राम', kgEquivalent: 0.10, unitType: 'kg'),
+  QtyOption(label: '250 ग्राम', kgEquivalent: 0.25, unitType: 'kg'),
+  QtyOption(label: '500 ग्राम', kgEquivalent: 0.50, unitType: 'kg'),
+  QtyOption(label: '1 किलो', kgEquivalent: 1.0, unitType: 'kg'),
+  QtyOption(label: '2 किलो', kgEquivalent: 2.0, unitType: 'kg'),
+  QtyOption(label: '3 किलो', kgEquivalent: 3.0, unitType: 'kg'),
+  QtyOption(label: '5 किलो', kgEquivalent: 5.0, unitType: 'kg'),
+];
+
+const List<QtyOption> kBananaPieceDozenOptions = [
+  QtyOption(label: '1 पीस', kgEquivalent: 0.08, unitType: 'dozen_piece'),
+  QtyOption(label: '6 पीस', kgEquivalent: 0.50, unitType: 'dozen_piece'),
+  QtyOption(label: '1 दर्जन', kgEquivalent: 1.0, unitType: 'dozen_piece'),
+  QtyOption(label: '2 दर्जन', kgEquivalent: 2.0, unitType: 'dozen_piece'),
+  QtyOption(label: '50 ग्राम', kgEquivalent: 0.05, unitType: 'kg'),
+  QtyOption(label: '100 ग्राम', kgEquivalent: 0.10, unitType: 'kg'),
+  QtyOption(label: '250 ग्राम', kgEquivalent: 0.25, unitType: 'kg'),
+  QtyOption(label: '500 ग्राम', kgEquivalent: 0.50, unitType: 'kg'),
+  QtyOption(label: '1 किलो', kgEquivalent: 1.0, unitType: 'kg'),
+  QtyOption(label: '2 किलो', kgEquivalent: 2.0, unitType: 'kg'),
+  QtyOption(label: '3 किलो', kgEquivalent: 3.0, unitType: 'kg'),
+  QtyOption(label: '5 किलो', kgEquivalent: 5.0, unitType: 'kg'),
+];
+
+class CatalogItem {
+  final String id;
   final String name;
-  final double kg;
+  final String category;
+  final bool supportsPieceDozen;
+  final int sortOrder;
+  bool inStock;
 
-  OrderLineItem({required this.name, required this.kg});
+  CatalogItem({
+    required this.id,
+    required this.name,
+    required this.category,
+    this.supportsPieceDozen = false,
+    this.sortOrder = 0,
+    this.inStock = true,
+  });
 
-  Map<String, dynamic> toJson() => {'name': name, 'kg': kg};
+  List<QtyOption> get options =>
+      supportsPieceDozen ? kBananaPieceDozenOptions : kWeightOptions;
 
-  factory OrderLineItem.fromJson(Map<String, dynamic> json) => OrderLineItem(
-        name: json['name'] as String,
-        kg: (json['kg'] as num).toDouble(),
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'category': category,
+        'supportsPieceDozen': supportsPieceDozen,
+        'sortOrder': sortOrder,
+        'inStock': inStock,
+      };
+
+  factory CatalogItem.fromMap(Map<String, dynamic> map, String docId) =>
+      CatalogItem(
+        id: (map['id'] as String?) ?? docId,
+        name: (map['name'] as String?) ?? '',
+        category: (map['category'] as String?) ?? 'सब्जी',
+        supportsPieceDozen: (map['supportsPieceDozen'] as bool?) ?? false,
+        sortOrder: (map['sortOrder'] as num?)?.toInt() ?? 0,
+        inStock: (map['inStock'] as bool?) ?? true,
+      );
+}
+
+class OrderLineItem {
+  final String itemId;
+  final String name;
+  final String category;
+  final String qtyLabel;
+  final double kgEquivalent;
+
+  OrderLineItem({
+    required this.itemId,
+    required this.name,
+    required this.category,
+    required this.qtyLabel,
+    required this.kgEquivalent,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'itemId': itemId,
+        'name': name,
+        'category': category,
+        'qtyLabel': qtyLabel,
+        'kgEquivalent': kgEquivalent,
+      };
+
+  factory OrderLineItem.fromMap(Map<String, dynamic> map) => OrderLineItem(
+        itemId: (map['itemId'] as String?) ?? '',
+        name: (map['name'] as String?) ?? '',
+        category: (map['category'] as String?) ?? 'सब्जी',
+        qtyLabel: (map['qtyLabel'] as String?) ?? '1 किलो',
+        kgEquivalent: (map['kgEquivalent'] as num?)?.toDouble() ?? 1.0,
       );
 }
 
 class CustomerOrderBox {
   final String id;
-  final String customerLabel;
+  final String boxTitle;
   final DateTime createdAt;
   final List<OrderLineItem> items;
-  final List<String> rawMessages;
   bool packed;
 
   CustomerOrderBox({
     required this.id,
-    required this.customerLabel,
+    required this.boxTitle,
     required this.createdAt,
     required this.items,
-    required this.rawMessages,
     this.packed = false,
   });
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toMap() => {
         'id': id,
-        'customerLabel': customerLabel,
+        'boxTitle': boxTitle,
         'createdAt': createdAt.toIso8601String(),
-        'items': items.map((e) => e.toJson()).toList(),
-        'rawMessages': rawMessages,
+        'items': items.map((e) => e.toMap()).toList(),
         'packed': packed,
       };
 
-  factory CustomerOrderBox.fromJson(Map<String, dynamic> json) =>
+  factory CustomerOrderBox.fromMap(Map<String, dynamic> map, String docId) =>
       CustomerOrderBox(
-        id: json['id'] as String,
-        customerLabel: json['customerLabel'] as String? ?? 'ग्राहक',
-        createdAt: DateTime.parse(json['createdAt'] as String),
-        items: (json['items'] as List<dynamic>)
-            .map((e) => OrderLineItem.fromJson(e as Map<String, dynamic>))
+        id: (map['id'] as String?) ?? docId,
+        boxTitle: (map['boxTitle'] as String?) ?? 'ऑर्डर बॉक्स',
+        createdAt: DateTime.tryParse((map['createdAt'] as String?) ?? '') ??
+            DateTime.now(),
+        items: ((map['items'] as List<dynamic>?) ?? [])
+            .map((e) => OrderLineItem.fromMap(e as Map<String, dynamic>))
             .toList(),
-        rawMessages: (json['rawMessages'] as List<dynamic>? ?? [])
-            .map((e) => e.toString())
-            .toList(),
-        packed: json['packed'] as bool? ?? false,
+        packed: (map['packed'] as bool?) ?? false,
       );
 }
 
-class ChatBubble {
-  final String text;
-  final bool isUser;
-
-  ChatBubble({required this.text, required this.isUser});
-}
-
-class MainChatAndAdminScreen extends StatefulWidget {
-  const MainChatAndAdminScreen({super.key});
+class MartFirebaseScreen extends StatefulWidget {
+  const MartFirebaseScreen({super.key});
 
   @override
-  State<MainChatAndAdminScreen> createState() => _MainChatAndAdminScreenState();
+  State<MartFirebaseScreen> createState() => _MartFirebaseScreenState();
 }
 
-class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
-  int _selectedIndex = 0; // 0 = Chat, 1 = मेरे ऑर्डर, 2 = Admin
-  int _adminSubTab = 0; // 0 = मंडी खरीद (Total), 1 = ग्राहक बॉक्स (Packing)
+class _MartFirebaseScreenState extends State<MartFirebaseScreen> {
+  int _navIndex = 0; // 0 = सूची, 1 = मेरे ऑर्डर, 2 = Admin
+  int _adminSubTab = 0; // 0 = स्टॉक व कुल ऑर्डर, 1 = ग्राहक बॉक्स
+  String _selectedCategoryFilter = 'सभी';
 
-  final TextEditingController _msgController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  CollectionReference> get _catalogRef =>
+      _db.collection('viziag_mart_catalog');
+  CollectionReference> get _ordersRef =>
+      _db.collection('viziag_mart_orders');
 
-  final stt.SpeechToText _speech = stt.SpeechToText();
-  final FlutterTts _tts = FlutterTts();
-
-  bool _isListening = false;
-  bool _speechAvailable = false;
-  Timer? _silenceTimer;
-  String _lastSpokenWords = '';
-
-  final List<ChatBubble> _messages = [
-    ChatBubble(
-      text:
-          'नमस्ते! लंबा वाक्य भी बोल सकते हैं या लिख सकते हैं—जैसे "2 किलो आलू 1.5 किलो प्याज और 500 ग्राम टमाटर"। 10 सेकंड चुप रहने पर माइक अपने आप बंद होकर ऑर्डर जोड़ देगा।',
-      isUser: false,
-    ),
-  ];
-
+  List<CatalogItem> _catalog = [];
   List<CustomerOrderBox> _orderBoxes = [];
+  final Map<String, QtyOption> _selectedQty = {};
+  final Map<String, int> _selectedCartQty = {};
+
+  StreamSubscription? _catalogSub;
+  StreamSubscription? _ordersSub;
+  bool _seededDefaults = false;
 
   @override
   void initState() {
     super.initState();
-    _initVoice();
-    _loadOrders();
+    _catalog = _defaultCatalog();
+    _syncDefaultQtySelections();
+    _listenFirestore();
   }
 
-  Future<void> _initVoice() async {
-    try {
-      _speechAvailable = await _speech.initialize(
-        onStatus: (status) {
-          if ((status == 'done' || status == 'notListening') && _isListening) {
-            _resetSilenceTimer();
+  List<CatalogItem> _defaultCatalog() {
+    final raw = [
+      ('aloo', 'आलू', 'सब्जी', false),
+      ('pyaz', 'प्याज', 'सब्जी', false),
+      ('tamatar', 'टमाटर', 'सब्जी', false),
+      ('gobhi', 'फूलगोभी', 'सब्जी', false),
+      ('pattagobhi', 'पत्तागोभी', 'सब्जी', false),
+      ('matar', 'मटर', 'सब्जी', false),
+      ('bhindi', 'भिंडी', 'सब्जी', false),
+      ('baingan', 'बैंगन', 'सब्जी', false),
+      ('shimla_mirch', 'शिमला मिर्च', 'सब्जी', false),
+      ('hari_mirch', 'हरी मिर्च', 'सब्जी', false),
+      ('adrak', 'अदरक', 'सब्जी', false),
+      ('lahsun', 'लहसुन', 'सब्जी', false),
+      ('dhaniya', 'हरा धनिया', 'सब्जी', false),
+      ('palak', 'पालक', 'सब्जी', false),
+      ('methi', 'मेथी', 'सब्जी', false),
+      ('gajar', 'गाजर', 'सब्जी', false),
+      ('mooli', 'मूली', 'सब्जी', false),
+      ('lauki', 'लौकी (घीया)', 'सब्जी', false),
+      ('tori', 'तोरई', 'सब्जी', false),
+      ('karela', 'करेला', 'सब्जी', false),
+      ('tinda', 'टिंडा', 'सब्जी', false),
+      ('kaddu', 'कद्दू (पेठा)', 'सब्जी', false),
+      ('arbi', 'अरबी', 'सब्जी', false),
+      ('nimbu', 'नींबू', 'सब्जी', false),
+      ('kela', 'केला', 'फल', true),
+      ('seb', 'सेब', 'फल', false),
+      ('santra', 'संतरा', 'फल', false),
+      ('kinnow', 'किन्नू', 'फल', false),
+      ('anar', 'अनार', 'फल', false),
+      ('amrud', 'अमरूद', 'फल', false),
+      ('papita', 'पपीता', 'फल', false),
+      ('angoor', 'अंगूर', 'फल', false),
+      ('tarbooz', 'तरबूज', 'फल', false),
+      ('kharbooja', 'खरबूजा', 'फल', false),
+      ('aam', 'आम', 'फल', false),
+      ('nashpati', 'नाशपाती', 'फल', false),
+      ('chikoo', 'चीकू', 'फल', false),
+      ('pineapple', 'अनानास', 'फल', false),
+    ];
+
+    return [
+      for (int i = 0; i < raw.length; i++)
+        CatalogItem(
+          id: raw[i].$1,
+          name: raw[i].$2,
+          category: raw[i].$3,
+          supportsPieceDozen: raw[i].$4,
+          sortOrder: i,
+          inStock: true,
+        ),
+    ];
+  }
+
+  void _syncDefaultQtySelections() {
+    for (final item in _catalog) {
+      if (!_selectedQty.containsKey(item.id)) {
+        _selectedQty[item.id] = item.supportsPieceDozen
+            ? kBananaPieceDozenOptions[2]
+            : kWeightOptions[4];
+      }
+    }
+  }
+
+  void _listenFirestore() {
+    _catalogSub = _catalogRef.orderBy('sortOrder').snapshots().listen(
+      (snap) async {
+        if (snap.docs.isEmpty && !_seededDefaults) {
+          _seededDefaults = true;
+          final batch = _db.batch();
+          for (final item in _defaultCatalog()) {
+            batch.set(_catalogRef.doc(item.id), item.toMap());
           }
-        },
-      );
-      await _tts.setLanguage('hi-IN');
-      await _tts.setSpeechRate(0.95);
-    } catch (_) {
-      _speechAvailable = false;
-    }
-    if (mounted) setState(() {});
-  }
+          try {
+            await batch.commit();
+          } catch (_) {}
+          return;
+        }
 
-  Future<void> _loadOrders() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('viziag_mart_boxes_v1');
-    if (raw != null && raw.isNotEmpty) {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      setState(() {
-        _orderBoxes = decoded
-            .map((e) => CustomerOrderBox.fromJson(e as Map<String, dynamic>))
-            .toList();
-      });
-    }
-  }
-
-  Future<void> _saveOrders() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      'viziag_mart_boxes_v1',
-      jsonEncode(_orderBoxes.map((e) => e.toJson()).toList()),
-    );
-  }
-
-  /// हिंदी अंक (०-९) और शब्दों वाली मात्राओं को मानक नंबर में बदलता है
-  String _normalizeTextForParsing(String input) {
-    var text = input.toLowerCase();
-
-    const devDigits = {
-      '०': '0',
-      '१': '1',
-      '२': '2',
-      '३': '3',
-      '४': '4',
-      '५': '5',
-      '६': '6',
-      '७': '7',
-      '८': '8',
-      '९': '9',
-    };
-    devDigits.forEach((k, v) {
-      text = text.replaceAll(k, v);
-    });
-
-    // "सवा दो", "साढ़े तीन", "पौने दो" जैसे शब्दों को संख्या में बदलें
-    text = text.replaceAllMapped(
-      RegExp(r'\b(सवा|sawa)\s+(एक|ek|1)\b', caseSensitive: false),
-      (_) => ' 1.25 ',
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'\b(सवा|sawa)\s+(दो|do|2)\b', caseSensitive: false),
-      (_) => ' 2.25 ',
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'\b(साढ़े|sadhe)\s+(एक|ek|1)\b', caseSensitive: false),
-      (_) => ' 1.5 ',
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'\b(साढ़े|sadhe)\s+(दो|do|2)\b', caseSensitive: false),
-      (_) => ' 2.5 ',
-    );
-    text = text.replaceAllMapped(
-      RegExp(r'\b(साढ़े|sadhe)\s+(तीन|teen|3)\b', caseSensitive: false),
-      (_) => ' 3.5 ',
-    );
-
-    final wordToNum = <RegExp, String>{
-      RegExp(r'\b(एक|ek|one)\b', caseSensitive: false): ' 1 ',
-      RegExp(r'\b(दो|do|two)\b', caseSensitive: false): ' 2 ',
-      RegExp(r'\b(तीन|teen|three)\b', caseSensitive: false): ' 3 ',
-      RegExp(r'\b(चार|char|four)\b', caseSensitive: false): ' 4 ',
-      RegExp(r'\b(पांच|पाँच|panch|paanch|five)\b', caseSensitive: false):
-          ' 5 ',
-      RegExp(r'\b(छह|छः|chhah|chhe|six)\b', caseSensitive: false): ' 6 ',
-      RegExp(r'\b(सात|saat|seven)\b', caseSensitive: false): ' 7 ',
-      RegExp(r'\b(आठ|aath|eight)\b', caseSensitive: false): ' 8 ',
-      RegExp(r'\b(नौ|nau|nine)\b', caseSensitive: false): ' 9 ',
-      RegExp(r'\b(दस|das|ten)\b', caseSensitive: false): ' 10 ',
-      RegExp(r'\b(पाव|pav|pao|quarter)\b', caseSensitive: false): ' 0.25 ',
-      RegExp(r'\b(आधा|आधी|aadha|aadhi|half)\b', caseSensitive: false):
-          ' 0.5 ',
-      RegExp(r'\b(पौना|pauna|paune)\b', caseSensitive: false): ' 0.75 ',
-      RegExp(r'\b(डेढ़|dedh)\b', caseSensitive: false): ' 1.5 ',
-      RegExp(r'\b(ढाई|dhai)\b', caseSensitive: false): ' 2.5 ',
-    };
-
-    wordToNum.forEach((pattern, replacement) {
-      text = text.replaceAllMapped(pattern, (_) => replacement);
-    });
-
-    // चिह्न और जोड़ने वाले शब्द हटाकर साफ़ स्पेस बनाएं
-    text = text.replaceAll(
-      RegExp(
-        r'[,;:\n\r\t\-–—/\\+|&()\[\]{}!?।]+|\b(और|aur|and|तथा|भी|रख|रखो|दे|दो|देना|ले|लो|लेना|डाल|डालो|डालना|मंगाना|मंगवाना|चाहिए|भाई|भैया|जी|ऑर्डर|करो|करना)\b',
-        caseSensitive: false,
-      ),
-      ' ',
-    );
-
-    text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return text;
-  }
-
-  String _normalizeItemName(String raw) {
-    var cleaned = raw
-        .toLowerCase()
-        .replaceAll(
-          RegExp(
-            r'\b(किलो|kilo|kg|kgs|ग्राम|gram|grams|gm|gms|आइटम|सामान|का|की|के|को|से|में|है|हैं)\b',
-            caseSensitive: false,
-          ),
-          ' ',
-        )
-        .replaceAll(RegExp(r'[0-9\.]+'), ' ')
-        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]+', unicode: true), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-
-    if (cleaned.isEmpty) return '';
-
-    if (cleaned.contains('आलू') ||
-        cleaned.contains('aloo') ||
-        cleaned.contains('aalu') ||
-        cleaned.contains('potato')) {
-      return 'आलू';
-    }
-    if (cleaned.contains('प्याज') ||
-        cleaned.contains('प्याज़') ||
-        cleaned.contains('pyaz') ||
-        cleaned.contains('pyaaz') ||
-        cleaned.contains('onion')) {
-      return 'प्याज';
-    }
-    if (cleaned.contains('टमाटर') ||
-        cleaned.contains('tamatar') ||
-        cleaned.contains('tomato')) {
-      return 'टमाटर';
-    }
-    if (cleaned.contains('मटर') ||
-        cleaned.contains('matar') ||
-        cleaned.contains('pea')) {
-      return 'मटर';
-    }
-    if (cleaned.contains('धनिया') ||
-        cleaned.contains('dhaniya') ||
-        cleaned.contains('coriander')) {
-      return 'धनिया';
-    }
-    if (cleaned.contains('गोभी') ||
-        cleaned.contains('gobhi') ||
-        cleaned.contains('gobi')) {
-      return 'गोभी';
-    }
-    if (cleaned.contains('सेब') || cleaned.contains('apple')) {
-      return 'सेब';
-    }
-    if (cleaned.contains('केला') || cleaned.contains('banana')) {
-      return 'केला';
-    }
-    if (cleaned.contains('अदरक') ||
-        cleaned.contains('adrak') ||
-        cleaned.contains('ginger')) {
-      return 'अदरक';
-    }
-    if (cleaned.contains('लहसुन') ||
-        cleaned.contains('lahsun') ||
-        cleaned.contains('garlic')) {
-      return 'लहसुन';
-    }
-    if (cleaned.contains('मिर्च') ||
-        cleaned.contains('mirch') ||
-        cleaned.contains('chilli') ||
-        cleaned.contains('chili')) {
-      return 'मिर्च';
-    }
-    if (cleaned.contains('भिंडी') ||
-        cleaned.contains('bhindi') ||
-        cleaned.contains('okra')) {
-      return 'भिंडी';
-    }
-
-    final words = cleaned.split(' ');
-    return words
-        .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
-        .join(' ');
-  }
-
-  /// किसी भी लंबे वाक्य में से संख्या + आइटम के टुकड़े छांटकर सूची बनाता है
-  List<OrderLineItem> _parseOrderFromInput(String input) {
-    final normalized = _normalizeTextForParsing(input);
-    if (normalized.isEmpty) return [];
-
-    final numMatches =
-        RegExp(r'(?:^|\s)(\d+(?:\.\d+)?)').allMatches(normalized).toList();
-
-    final Map<String, double> totals = {};
-
-    if (numMatches.isEmpty) {
-      final name = _normalizeItemName(normalized);
-      if (name.isNotEmpty) {
-        totals[name] = (totals[name] ?? 0.0) + 1.0;
-      }
-      return totals.entries
-          .map((e) => OrderLineItem(name: e.key, kg: e.value))
-          .toList();
-    }
-
-    for (int i = 0; i < numMatches.length; i++) {
-      final startIdx = numMatches[i].start;
-      final endIdx = (i + 1 < numMatches.length)
-          ? numMatches[i + 1].start
-          : normalized.length;
-      final chunk = normalized.substring(startIdx, endIdx).trim();
-      if (chunk.isEmpty) continue;
-
-      final qtyMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(chunk);
-      double qty =
-          qtyMatch != null ? (double.tryParse(qtyMatch.group(1)!) ?? 1.0) : 1.0;
-
-      if (RegExp(r'\b(ग्राम|gram|grams|gm|gms)\b', caseSensitive: false)
-          .hasMatch(chunk)) {
-        qty = qty / 1000.0;
-      }
-
-      final itemName = _normalizeItemName(chunk);
-      if (itemName.isNotEmpty && qty > 0) {
-        totals[itemName] = (totals[itemName] ?? 0.0) + qty;
-      }
-    }
-
-    return totals.entries
-        .map((e) => OrderLineItem(name: e.key, kg: e.value))
-        .toList();
-  }
-
-  List<OrderLineItem> _mergeItems(List<OrderLineItem> list) {
-    final Map<String, double> map = {};
-    for (final item in list) {
-      map[item.name] = (map[item.name] ?? 0.0) + item.kg;
-    }
-    return map.entries
-        .map((e) => OrderLineItem(name: e.key, kg: e.value))
-        .toList();
-  }
-
-  /// 10 सेकंड साइलेंस टाइमर (बोलते रहने पर रीसेट, 10 सेकंड चुप रहने पर अपने आप बंद)
-  void _resetSilenceTimer() {
-    _silenceTimer?.cancel();
-    _silenceTimer = Timer(const Duration(seconds: 10), () async {
-      await _finishListeningAndSend();
-    });
-  }
-
-  Future<void> _finishListeningAndSend() async {
-    _silenceTimer?.cancel();
-    if (!_isListening && _lastSpokenWords.trim().isEmpty) return;
-
-    try {
-      await _speech.stop();
-    } catch (_) {}
-
-    if (mounted) {
-      setState(() => _isListening = false);
-    }
-
-    final textToSend = (_msgController.text.trim().isNotEmpty
-        ? _msgController.text.trim()
-        : _lastSpokenWords.trim());
-    _lastSpokenWords = '';
-
-    if (textToSend.isNotEmpty) {
-      await _sendMessage(textToSend);
-    }
-  }
-
-  Future<void> _sendMessage(String text) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
-
-    _msgController.clear();
-    setState(() {
-      _messages.add(ChatBubble(text: trimmed, isUser: true));
-    });
-    _scrollToBottom();
-
-    final parsedItems = _parseOrderFromInput(trimmed);
-    String reply;
-
-    if (parsedItems.isEmpty) {
-      reply =
-          'समझ नहीं आया—कृपया सामान और मात्रा लिखें या बोलें, जैसे: "2 किलो आलू 1 किलो प्याज"।';
-    } else {
-      final boxNumber = _orderBoxes.length + 1;
-      final newBox = CustomerOrderBox(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        customerLabel: 'ऑर्डर #$boxNumber',
-        createdAt: DateTime.now(),
-        items: _mergeItems(parsedItems),
-        rawMessages: [trimmed],
-      );
-      _orderBoxes.insert(0, newBox);
-      await _saveOrders();
-
-      final summary = newBox.items
-          .map((item) => '${item.name}: ${_formatKg(item.kg)} किलो')
-          .join(', ');
-      reply =
-          '${newBox.customerLabel} दर्ज हो गया ($summary)। "मेरे ऑर्डर" और "Admin" में जुड़ गया है।';
-    }
-
-    setState(() {
-      _messages.add(ChatBubble(text: reply, isUser: false));
-    });
-    _scrollToBottom();
-
-    try {
-      await _tts.speak(reply);
-    } catch (_) {}
-  }
-
-  Future<void> _toggleMic() async {
-    if (_isListening) {
-      await _finishListeningAndSend();
-      return;
-    }
-
-    if (!_speechAvailable) {
-      _speechAvailable = await _speech.initialize(
-        onStatus: (status) {
-          if ((status == 'done' || status == 'notListening') && _isListening) {
-            _resetSilenceTimer();
+        if (snap.docs.isNotEmpty) {
+          final loaded = snap.docs
+              .map((d) => CatalogItem.fromMap(d.data(), d.id))
+              .toList();
+          if (mounted) {
+            setState(() {
+              _catalog = loaded;
+              _syncDefaultQtySelections();
+            });
           }
-        },
-      );
-    }
-
-    if (!_speechAvailable) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('माइक उपलब्ध नहीं है, कीबोर्ड से लिखकर भेजें।')),
-      );
-      return;
-    }
-
-    _lastSpokenWords = '';
-    setState(() => _isListening = true);
-    _resetSilenceTimer();
-
-    await _speech.listen(
-      localeId: 'hi_IN',
-      listenMode: stt.ListenMode.dictation,
-      listenFor: const Duration(seconds: 150),
-      pauseFor: const Duration(seconds: 10),
-      partialResults: true,
-      onResult: (result) {
-        final words = result.recognizedWords.trim();
-        if (words.isNotEmpty) {
-          _lastSpokenWords = words;
-          _msgController.text = words;
-          _msgController.selection = TextSelection.fromPosition(
-            TextPosition(offset: _msgController.text.length),
-          );
-          _resetSilenceTimer();
         }
       },
+      onError: (_) {},
     );
-  }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent + 120,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  String _formatKg(double kg) {
-    if ((kg - kg.roundToDouble()).abs() < 0.001) {
-      return kg.toInt().toString();
-    }
-    return kg.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
-  }
-
-  double _boxTotalKg(CustomerOrderBox box) {
-    double sum = 0;
-    for (final item in box.items) {
-      sum += item.kg;
-    }
-    return sum;
-  }
-
-  Map<String, double> _mandiPurchaseTotalsKg() {
-    final Map<String, double> totals = {};
-    for (final box in _orderBoxes) {
-      for (final item in box.items) {
-        totals[item.name] = (totals[item.name] ?? 0.0) + item.kg;
-      }
-    }
-    final sortedKeys = totals.keys.toList()
-      ..sort((a, b) => (totals[b] ?? 0).compareTo(totals[a] ?? 0));
-    return {for (final k in sortedKeys) k: totals[k]!};
-  }
-
-  Future<void> _addItemToBox(int boxIndex, String rawInput) async {
-    final added = _parseOrderFromInput(rawInput);
-    if (added.isEmpty) return;
-
-    final box = _orderBoxes[boxIndex];
-    final combined = _mergeItems([...box.items, ...added]);
-    setState(() {
-      _orderBoxes[boxIndex] = CustomerOrderBox(
-        id: box.id,
-        customerLabel: box.customerLabel,
-        createdAt: box.createdAt,
-        items: combined,
-        rawMessages: [...box.rawMessages, rawInput.trim()],
-        packed: box.packed,
-      );
-    });
-    await _saveOrders();
-  }
-
-  void _showAddToBoxDialog(int boxIndex) {
-    final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${_orderBoxes[boxIndex].customerLabel} में सामान जोड़ें'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'जैसे: 2 किलो आलू 1 किलो प्याज',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('रद्द करें'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final text = controller.text.trim();
-              Navigator.pop(ctx);
-              if (text.isNotEmpty) {
-                await _addItemToBox(boxIndex, text);
-              }
-            },
-            child: const Text('जोड़ें'),
-          ),
-        ],
-      ),
+    _ordersSub =
+        _ordersRef.orderBy('createdAt', descending: true).snapshots().listen(
+      (snap) {
+        final loadedBoxes = snap.docs
+            .map((d) => CustomerOrderBox.fromMap(d.data(), d.id))
+            .toList();
+        if (mounted) {
+          setState(() => _orderBoxes = loadedBoxes);
+        }
+      },
+      onError: (_) {},
     );
-  }
-
-  Future<void> _togglePacked(int boxIndex) async {
-    setState(() {
-      _orderBoxes[boxIndex].packed = !_orderBoxes[boxIndex].packed;
-    });
-    await _saveOrders();
-  }
-
-  Future<void> _clearAllOrders() async {
-    setState(() => _orderBoxes.clear());
-    await _saveOrders();
-  }
-
-  String _appBarTitle() {
-    if (_selectedIndex == 0) return 'Gemini Chat Order';
-    if (_selectedIndex == 1) return 'मेरे ऑर्डर (My Orders)';
-    return 'Admin Dashboard';
   }
 
   @override
   void dispose() {
-    _silenceTimer?.cancel();
-    _msgController.dispose();
-    _scrollController.dispose();
-    _speech.stop();
-    _tts.stop();
+    _catalogSub?.cancel();
+    _ordersSub?.cancel();
     super.dispose();
+  }
+
+  void _showAddCatalogItemDialog() {
+    final nameController = TextEditingController();
+    String category = 'सब्जी';
+    bool supportsPieceDozen = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('नया आइटम जोड़ें'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'आइटम का नाम',
+                  hintText: 'जैसे: टिंडा, शलगम, स्ट्रॉबेरी',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: category,
+                decoration: const InputDecoration(labelText: 'कैटेगरी'),
+                items: const [
+                  DropdownMenuItem(value: 'सब्जी', child: Text('सब्जी')),
+                  DropdownMenuItem(value: 'फल', child: Text('फल')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => category = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('पीस / दर्जन ऑप्शन रखें'),
+                subtitle: const Text('केला या गिनती वाले आइटम के लिए'),
+                value: supportsPieceDozen,
+                onChanged: (v) => setDialogState(() => supportsPieceDozen = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करें'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final name = nameController.text.trim();
+                if (name.isEmpty) return;
+                Navigator.pop(ctx);
+
+                final id = 'item_${DateTime.now().millisecondsSinceEpoch}';
+                final minSort = _catalog.isEmpty
+                    ? 0
+                    : (_catalog
+                            .map((e) => e.sortOrder)
+                            .reduce((a, b) => a < b ? a : b) -
+                        1);
+
+                final newItem = CatalogItem(
+                  id: id,
+                  name: name,
+                  category: category,
+                  supportsPieceDozen: supportsPieceDozen,
+                  sortOrder: minSort,
+                  inStock: true,
+                );
+
+                setState(() {
+                  _catalog.insert(0, newItem);
+                  _syncDefaultQtySelections();
+                });
+
+                try {
+                  await _catalogRef.doc(id).set(newItem.toMap());
+                } catch (_) {}
+              },
+              child: const Text('जोड़ें'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndDeleteCatalogItem(CatalogItem item) async {
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('आइटम हटाएं?'),
+        content: Text('क्या आप "${item.name}" को सूची से डिलीट करना चाहते हैं?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('नहीं'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('डिलीट करें'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldDelete != true) return;
+
+    setState(() {
+      _catalog.removeWhere((c) => c.id == item.id);
+      _selectedQty.remove(item.id);
+      _selectedCartQty.remove(item.id);
+    });
+
+    try {
+      await _catalogRef.doc(item.id).delete();
+    } catch (_) {}
+  }
+
+  Future<void> _toggleStock(CatalogItem item, bool val) async {
+    setState(() => item.inStock = val);
+    try {
+      await _catalogRef.doc(item.id).update({'inStock': val});
+    } catch (_) {}
+  }
+
+  void _addItemToSelection(CatalogItem item) {
+    if (!item.inStock) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${item.name} अभी Out of Stock है।')),
+      );
+      return;
+    }
+    setState(() {
+      _selectedCartQty[item.id] = (_selectedCartQty[item.id] ?? 0) + 1;
+    });
+  }
+
+  void _removeItemFromSelection(CatalogItem item) {
+    final current = _selectedCartQty[item.id] ?? 0;
+    if (current <= 0) return;
+    setState(() {
+      if (current == 1) {
+        _selectedCartQty.remove(item.id);
+      } else {
+        _selectedCartQty[item.id] = current - 1;
+      }
+    });
+  }
+
+  int get _selectedItemCount {
+    int count = 0;
+    for (final v in _selectedCartQty.values) {
+      count += v;
+    }
+    return count;
+  }
+
+  double get _selectedTotalKg {
+    double sum = 0;
+    for (final entry in _selectedCartQty.entries) {
+      final matches = _catalog.where((c) => c.id == entry.key);
+      if (matches.isEmpty) continue;
+      final item = matches.first;
+      final opt = _selectedQty[item.id] ?? item.options.first;
+      sum += opt.kgEquivalent * entry.value;
+    }
+    return sum;
+  }
+
+  Future<void> _placeOrderBox() async {
+    if (_selectedCartQty.isEmpty) return;
+
+    final List<OrderLineItem> lines = [];
+    for (final entry in _selectedCartQty.entries) {
+      final matches = _catalog.where((c) => c.id == entry.key);
+      if (matches.isEmpty) continue;
+      final item = matches.first;
+      if (!item.inStock) continue;
+      final opt = _selectedQty[item.id] ?? item.options.first;
+      final mult = entry.value;
+      final label = mult > 1 ? '${opt.label} × $mult' : opt.label;
+      lines.add(
+        OrderLineItem(
+          itemId: item.id,
+          name: item.name,
+          category: item.category,
+          qtyLabel: label,
+          kgEquivalent: opt.kgEquivalent * mult,
+        ),
+      );
+    }
+
+    if (lines.isEmpty) return;
+
+    final id = 'box_${DateTime.now().millisecondsSinceEpoch}';
+    final boxNum = _orderBoxes.length + 1;
+    final box = CustomerOrderBox(
+      id: id,
+      boxTitle: 'ऑर्डर बॉक्स #$boxNum',
+      createdAt: DateTime.now(),
+      items: lines,
+      packed: false,
+    );
+
+    setState(() {
+      _orderBoxes.insert(0, box);
+      _selectedCartQty.clear();
+    });
+
+    try {
+      await _ordersRef.doc(id).set(box.toMap());
+    } catch (_) {}
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${box.boxTitle} Firebase में दर्ज हो गया।')),
+    );
+  }
+
+  Future<void> _togglePacked(int index) async {
+    final box = _orderBoxes[index];
+    final nextVal = !box.packed;
+    setState(() => box.packed = nextVal);
+    try {
+      await _ordersRef.doc(box.id).update({'packed': nextVal});
+    } catch (_) {}
+  }
+
+  Future<void> _clearOrders() async {
+    final oldBoxes = List<CustomerOrderBox>.from(_orderBoxes);
+    setState(() => _orderBoxes.clear());
+    try {
+      final batch = _db.batch();
+      for (final b in oldBoxes) {
+        batch.delete(_ordersRef.doc(b.id));
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+
+  Map<String, ({int orderCount, double totalKg, Map<String, int> qtyBreakdown})>
+      _itemOrderStats() {
+    final Map<
+        String,
+        ({int orderCount, double totalKg, Map<String, int> qtyBreakdown})> stats = {};
+
+    for (final box in _orderBoxes) {
+      for (final line in box.items) {
+        final existing = stats[line.itemId] ??
+            (
+              orderCount: 0,
+              totalKg: 0.0,
+              qtyBreakdown: <String, int>{},
+            );
+        final updatedBreakdown = Map<String, int>.from(existing.qtyBreakdown);
+        updatedBreakdown[line.qtyLabel] =
+            (updatedBreakdown[line.qtyLabel] ?? 0) + 1;
+
+        stats[line.itemId] = (
+          orderCount: existing.orderCount + 1,
+          totalKg: existing.totalKg + line.kgEquivalent,
+          qtyBreakdown: updatedBreakdown,
+        );
+      }
+    }
+    return stats;
+  }
+
+  double _boxWeight(CustomerOrderBox box) {
+    double sum = 0;
+    for (final i in box.items) {
+      sum += i.kgEquivalent;
+    }
+    return sum;
+  }
+
+  String _formatNum(double v) {
+    if ((v - v.roundToDouble()).abs() < 0.001) {
+      return v.toInt().toString();
+    }
+    return v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget currentBody;
-    if (_selectedIndex == 0) {
-      currentBody = _buildGeminiChatTab();
-    } else if (_selectedIndex == 1) {
-      currentBody = _buildCustomerOrdersTab();
+    Widget body;
+    String title;
+    if (_navIndex == 0) {
+      title = 'सब्ज़ी व फल सूची';
+      body = _buildCatalogListTab();
+    } else if (_navIndex == 1) {
+      title = 'मेरे ऑर्डर';
+      body = _buildMyOrdersTab();
     } else {
-      currentBody = _buildAdminDashboardTab();
+      title = 'Admin Dashboard';
+      body = _buildAdminTab();
     }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_appBarTitle()),
-        centerTitle: false,
-        elevation: 0,
+        title: Text(title),
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
+        elevation: 0,
         actions: [
-          if (_selectedIndex == 2 && _orderBoxes.isNotEmpty)
+          IconButton(
+            onPressed: _showAddCatalogItemDialog,
+            icon: const Icon(Icons.add_circle_outline),
+            tooltip: 'नया आइटम जोड़ें',
+          ),
+          if (_navIndex == 2 && _orderBoxes.isNotEmpty)
             IconButton(
-              onPressed: _clearAllOrders,
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Clear All',
+              onPressed: _clearOrders,
+              icon: const Icon(Icons.delete_sweep_outlined),
+              tooltip: 'Clear Orders',
             ),
         ],
       ),
-      body: currentBody,
+      body: body,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
+        selectedIndex: _navIndex,
+        onDestinationSelected: (i) => setState(() => _navIndex = i),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: 'Chat',
+            icon: Icon(Icons.storefront_outlined),
+            selectedIcon: Icon(Icons.storefront),
+            label: 'लिस्ट',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),
@@ -674,8 +670,8 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
             label: 'मेरे ऑर्डर',
           ),
           NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
+            icon: Icon(Icons.admin_panel_settings_outlined),
+            selectedIcon: Icon(Icons.admin_panel_settings),
             label: 'Admin',
           ),
         ],
@@ -683,170 +679,218 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
     );
   }
 
-  Widget _buildGeminiChatTab() {
+  Widget _buildCatalogListTab() {
+    final filtered = _selectedCategoryFilter == 'सभी'
+        ? _catalog
+        : _catalog.where((c) => c.category == _selectedCategoryFilter).toList();
+
     return Column(
       children: [
-        if (_isListening)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: const Color(0xFFE8F5E9),
-            child: const Row(
-              children: [
-                Icon(Icons.mic, size: 18, color: Colors.red),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'सुन रहा हूँ... बोलते रहें (10 सेकंड तक न बोलने पर अपने आप बंद होगा)',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1B5E20),
-                    ),
-                  ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          child: Row(
+            children: ['सभी', 'सब्जी', 'फल'].map((cat) {
+              final selected = _selectedCategoryFilter == cat;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(cat),
+                  selected: selected,
+                  onSelected: (_) =>
+                      setState(() => _selectedCategoryFilter = cat),
                 ),
-              ],
-            ),
+              );
+            }).toList(),
           ),
+        ),
         Expanded(
           child: ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-            itemCount: _messages.length,
-            itemBuilder: (context, index) {
-              final msg = _messages[index];
-              if (msg.isUser) {
-                return Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 14, left: 48),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8EEF8),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      msg.text,
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        color: Color(0xFF14181F),
-                      ),
-                    ),
-                  ),
-                );
-              }
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
+            itemCount: filtered.length,
+            itemBuilder: (context, idx) {
+              final item = filtered[idx];
+              final chosenOpt = _selectedQty[item.id] ?? item.options.first;
+              final cartCount = _selectedCartQty[item.id] ?? 0;
 
-              return Container(
-                margin: const EdgeInsets.only(bottom: 18, right: 24),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 2, right: 10),
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1B5E20).withOpacity(0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.auto_awesome,
-                        size: 16,
-                        color: Color(0xFF1B5E20),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        msg.text,
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          height: 1.45,
-                          color: Color(0xFF1E2229),
+              return Card(
+                elevation: 0,
+                color: item.inStock ? Colors.white : const Color(0xFFF3F4F6),
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(
+                    color: item.inStock
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFFCBD5E1),
+                  ),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 4,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: item.inStock
+                                    ? const Color(0xFF111827)
+                                    : Colors.grey,
+                              ),
+                            ),
+                            Text(
+                              item.inStock
+                                  ? item.category
+                                  : '${item.category} • Out of Stock',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: item.inStock
+                                    ? const Color(0xFF1B5E20)
+                                    : Colors.red.shade700,
+                                fontWeight: item.inStock
+                                    ? FontWeight.normal
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
+                      Expanded(
+                        flex: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<QtyOption>(
+                              isExpanded: true,
+                              value: chosenOpt,
+                              items: item.options
+                                  .map(
+                                    (opt) => DropdownMenuItem<QtyOption>(
+                                      value: opt,
+                                      child: Text(
+                                        opt.label,
+                                        style: const TextStyle(fontSize: 13.5),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: item.inStock
+                                  ? (val) {
+                                      if (val != null) {
+                                        setState(
+                                            () => _selectedQty[item.id] = val);
+                                      }
+                                    }
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (cartCount == 0)
+                        FilledButton.tonal(
+                          onPressed: item.inStock
+                              ? () => _addItemToSelection(item)
+                              : null,
+                          child: const Text('जोड़ें'),
+                        )
+                      else
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _removeItemFromSelection(item),
+                              icon: const Icon(Icons.remove_circle_outline),
+                            ),
+                            Text(
+                              '$cartCount',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _addItemToSelection(item),
+                              icon: const Icon(Icons.add_circle_outline),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               );
             },
           ),
         ),
-        SafeArea(
-          top: false,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-            color: const Color(0xFFF7F9FC),
+        if (_selectedItemCount > 0)
+          SafeArea(
+            top: false,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              decoration: const BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: const Color(0xFFE0E5EC)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
               ),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _msgController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: _sendMessage,
-                      decoration: const InputDecoration(
-                        hintText: 'ऑर्डर लिखें या बोलें...',
-                        border: InputBorder.none,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$_selectedItemCount आइटम चुने गए',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
-                    ),
+                      Text(
+                        'अनुमानित वज़न: ${_formatNum(_selectedTotalKg)} किलो',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF1B5E20),
+                        ),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    onPressed: _toggleMic,
-                    icon: Icon(
-                      _isListening ? Icons.mic : Icons.mic_none,
-                      color: _isListening ? Colors.red : const Color(0xFF4A5568),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => _sendMessage(_msgController.text),
-                    icon: const Icon(
-                      Icons.send_rounded,
-                      color: Color(0xFF1B5E20),
-                    ),
+                  FilledButton(
+                    onPressed: _placeOrderBox,
+                    child: const Text('ऑर्डर बॉक्स बनाएं'),
                   ),
                 ],
               ),
             ),
           ),
-        ),
       ],
     );
   }
 
-  Widget _buildCustomerOrdersTab() {
-    double allOrdersKg = 0;
-    int allItemsCount = 0;
-    for (final box in _orderBoxes) {
-      allOrdersKg += _boxTotalKg(box);
-      allItemsCount += box.items.length;
+  Widget _buildMyOrdersTab() {
+    double allKg = 0;
+    for (final b in _orderBoxes) {
+      allKg += _boxWeight(b);
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
         Card(
           elevation: 0,
           color: const Color(0xFF1B5E20),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -854,63 +898,49 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'मेरे कुल ऑर्डर का वज़न',
+                      'मेरे कुल ऑर्डर',
                       style: TextStyle(color: Colors.white70, fontSize: 13),
                     ),
-                    const SizedBox(height: 4),
                     Text(
-                      '${_formatKg(allOrdersKg)} किलो',
+                      '${_orderBoxes.length} ऑर्डर बॉक्स',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 26,
+                        fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Text(
-                      'ऑर्डर / सामान',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${_orderBoxes.length} ऑर्डर • $allItemsCount आइटम',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
+                Text(
+                  '${_formatNum(allKg)} किलो',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         if (_orderBoxes.isEmpty)
           const Card(
             elevation: 0,
             child: Padding(
               padding: EdgeInsets.all(20),
-              child: Text(
-                'अभी आपका कोई ऑर्डर नहीं है। Chat टैब में बोलकर या लिखकर ऑर्डर दें।',
-              ),
+              child: Text('अभी कोई ऑर्डर दर्ज नहीं है।'),
             ),
           )
         else
-          ..._orderBoxes.map((box) {
-            final boxKg = _boxTotalKg(box);
-            return Card(
+          ..._orderBoxes.map(
+            (box) => Card(
               elevation: 0,
               color: Colors.white,
-              margin: const EdgeInsets.only(bottom: 14),
+              margin: const EdgeInsets.only(bottom: 12),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: const BorderSide(color: Color(0xFFE0E5EC)),
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: Color(0xFFE2E8F0)),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -921,53 +951,35 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '${box.customerLabel} • ${_formatKg(boxKg)} किलो',
+                          '${box.boxTitle} • ${_formatNum(_boxWeight(box))} किलो',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                            fontSize: 15.5,
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
+                        Text(
+                          box.packed ? 'पैक हो गया' : 'ऑर्डर दर्ज',
+                          style: TextStyle(
                             color: box.packed
-                                ? const Color(0xFFE8F5E9)
-                                : const Color(0xFFFFF8E1),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            box.packed ? 'पैक हो गया' : 'ऑर्डर दर्ज',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: box.packed
-                                  ? const Color(0xFF1B5E20)
-                                  : const Color(0xFF8D6E00),
-                            ),
+                                ? const Color(0xFF1B5E20)
+                                : Colors.orange.shade800,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
-                    const Divider(height: 16),
+                    const Divider(height: 14),
                     ...box.items.map(
-                      (item) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
+                      (i) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
+                            Text('• ${i.name}'),
                             Text(
-                              '• ${item.name}',
-                              style: const TextStyle(fontSize: 15),
-                            ),
-                            Text(
-                              '${_formatKg(item.kg)} किलो',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                              ),
+                              i.qtyLabel,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
                             ),
                           ],
                         ),
@@ -976,62 +988,63 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                   ],
                 ),
               ),
-            );
-          }),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _buildAdminDashboardTab() {
+  Widget _buildAdminTab() {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
           child: SegmentedButton<int>(
             segments: const [
               ButtonSegment<int>(
                 value: 0,
-                label: Text('मंडी खरीद (Total)'),
-                icon: Icon(Icons.shopping_basket_outlined),
+                label: Text('स्टॉक व कुल ऑर्डर'),
+                icon: Icon(Icons.inventory_outlined),
               ),
               ButtonSegment<int>(
                 value: 1,
                 label: Text('ग्राहक बॉक्स'),
-                icon: Icon(Icons.inventory_2_outlined),
+                icon: Icon(Icons.all_inbox_outlined),
               ),
             ],
             selected: {_adminSubTab},
-            onSelectionChanged: (set) {
-              setState(() => _adminSubTab = set.first);
-            },
+            onSelectionChanged: (s) => setState(() => _adminSubTab = s.first),
           ),
         ),
         Expanded(
           child: _adminSubTab == 0
-              ? _buildMandiPurchaseView()
-              : _buildCustomerBoxesView(),
+              ? _buildAdminStockAndTotalsList()
+              : _buildAdminCustomerBoxesList(),
         ),
       ],
     );
   }
 
-  Widget _buildMandiPurchaseView() {
-    final totals = _mandiPurchaseTotalsKg();
-    double totalAllKg = 0;
-    for (final val in totals.values) {
-      totalAllKg += val;
+  Widget _buildAdminStockAndTotalsList() {
+    final stats = _itemOrderStats();
+    int totalOrderLines = 0;
+    double grandTotalKg = 0;
+
+    for (final st in stats.values) {
+      totalOrderLines += st.orderCount;
+      grandTotalKg += st.totalKg;
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
       children: [
         Card(
           elevation: 0,
           color: const Color(0xFF1B5E20),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1039,15 +1052,14 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'मंडी से कुल खरीदना है',
+                      'कुल ऑर्डर एंट्री',
                       style: TextStyle(color: Colors.white70, fontSize: 13),
                     ),
-                    const SizedBox(height: 4),
                     Text(
-                      '${_formatKg(totalAllKg)} किलो',
+                      '$totalOrderLines ऑर्डर',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 26,
+                        fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -1057,15 +1069,14 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     const Text(
-                      'कुल ऑर्डर बॉक्स',
+                      'कुल मात्रा (मंडी हिसाब)',
                       style: TextStyle(color: Colors.white70, fontSize: 13),
                     ),
-                    const SizedBox(height: 4),
                     Text(
-                      '${_orderBoxes.length}',
+                      '${_formatNum(grandTotalKg)} किलो',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 24,
+                        fontSize: 20,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -1075,80 +1086,89 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        const Text(
-          'सामान के हिसाब से कुल किलो (मंडी लिस्ट)',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 10),
-        if (totals.isEmpty)
-          const Card(
+        const SizedBox(height: 12),
+        ..._catalog.map((item) {
+          final st = stats[item.id];
+          final orderCount = st?.orderCount ?? 0;
+          final totalKg = st?.totalKg ?? 0.0;
+          final breakdownText = (st == null || st.qtyBreakdown.isEmpty)
+              ? 'अभी कोई ऑर्डर नहीं'
+              : st.qtyBreakdown.entries
+                  .map((e) => '${e.key} (${e.value})')
+                  .join(', ');
+
+          return Card(
             elevation: 0,
+            color: Colors.white,
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
             child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('अभी कोई ऑर्डर नहीं आया है। चैट में ऑर्डर डालें।'),
-            ),
-          )
-        else
-          ...totals.entries.map(
-            (entry) => Card(
-              elevation: 0,
-              color: Colors.white,
-              margin: const EdgeInsets.only(bottom: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: const BorderSide(color: Color(0xFFE5E9F0)),
-              ),
-              child: ListTile(
-                title: Text(
-                  entry.key,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${item.name}  •  कुल ऑर्डर: $orderCount',
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'कुल मात्रा: ${_formatNum(totalKg)} किलो ($breakdownText)',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                trailing: Text(
-                  '${_formatKg(entry.value)} किलो',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    color: Color(0xFF1B5E20),
+                  Switch(
+                    value: item.inStock,
+                    onChanged: (v) => _toggleStock(item, v),
                   ),
-                ),
+                  IconButton(
+                    onPressed: () => _confirmAndDeleteCatalogItem(item),
+                    icon: Icon(Icons.delete_outline, color: Colors.red.shade700),
+                    tooltip: 'आइटम डिलीट करें',
+                  ),
+                ],
               ),
             ),
-          ),
+          );
+        }),
       ],
     );
   }
 
-  Widget _buildCustomerBoxesView() {
+  Widget _buildAdminCustomerBoxesList() {
     if (_orderBoxes.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('अभी कोई ग्राहक ऑर्डर बॉक्स नहीं बना है।'),
-        ),
-      );
+      return const Center(child: Text('अभी कोई ग्राहक बॉक्स नहीं बना है।'));
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       itemCount: _orderBoxes.length,
       itemBuilder: (context, index) {
         final box = _orderBoxes[index];
-        final boxWeight = _boxTotalKg(box);
-
         return Card(
           elevation: 0,
           color: box.packed ? const Color(0xFFF1F8F3) : Colors.white,
-          margin: const EdgeInsets.only(bottom: 14),
+          margin: const EdgeInsets.only(bottom: 12),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             side: BorderSide(
               color: box.packed
                   ? const Color(0xFF81C784)
-                  : const Color(0xFFE0E5EC),
+                  : const Color(0xFFE2E8F0),
             ),
           ),
           child: Padding(
@@ -1160,7 +1180,7 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '${box.customerLabel} (${box.items.length} आइटम • ${_formatKg(boxWeight)} किलो)',
+                      '${box.boxTitle} • ${_formatNum(_boxWeight(box))} किलो',
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15.5,
@@ -1173,35 +1193,20 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
                     ),
                   ],
                 ),
-                const Divider(height: 16),
+                const Divider(height: 14),
                 ...box.items.map(
-                  (item) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
+                  (i) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
+                        Text('• ${i.name}'),
                         Text(
-                          '• ${item.name}',
-                          style: const TextStyle(fontSize: 15),
-                        ),
-                        Text(
-                          '${_formatKg(item.kg)} किलो',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 15,
-                          ),
+                          i.qtyLabel,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () => _showAddToBoxDialog(index),
-                    icon: const Icon(Icons.add_circle_outline, size: 18),
-                    label: const Text('इसी बॉक्स में और सामान जोड़ें'),
                   ),
                 ),
               ],
