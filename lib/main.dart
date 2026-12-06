@@ -196,10 +196,8 @@ class _MartFirebaseScreenState extends State<MartFirebaseScreen> {
   String _selectedCategoryFilter = 'सभी';
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
-  CollectionReference> get _catalogRef =>
-      _db.collection('viziag_mart_catalog');
-  CollectionReference> get _ordersRef =>
-      _db.collection('viziag_mart_orders');
+  CollectionReference get _catalogRef => _db.collection('viziag_mart_catalog');
+  CollectionReference get _ordersRef => _db.collection('viziag_mart_orders');
 
   List<CatalogItem> _catalog = [];
   List<CustomerOrderBox> _orderBoxes = [];
@@ -300,7 +298,8 @@ class _MartFirebaseScreenState extends State<MartFirebaseScreen> {
 
         if (snap.docs.isNotEmpty) {
           final loaded = snap.docs
-              .map((d) => CatalogItem.fromMap(d.data(), d.id))
+              .map((d) =>
+                  CatalogItem.fromMap(d.data() as Map<String, dynamic>, d.id))
               .toList();
           if (mounted) {
             setState(() {
@@ -317,7 +316,8 @@ class _MartFirebaseScreenState extends State<MartFirebaseScreen> {
         _ordersRef.orderBy('createdAt', descending: true).snapshots().listen(
       (snap) {
         final loadedBoxes = snap.docs
-            .map((d) => CustomerOrderBox.fromMap(d.data(), d.id))
+            .map((d) =>
+                CustomerOrderBox.fromMap(d.data() as Map<String, dynamic>, d.id))
             .toList();
         if (mounted) {
           setState(() => _orderBoxes = loadedBoxes);
