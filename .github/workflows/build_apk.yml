@@ -1,5 +1,11 @@
 name: Flutter APK Build
-on: [push]
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,41 +21,116 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
+          cache: true
 
-      - name: Cache Pub & Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.pub-cache
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-flutter-gradle-${{ hashFiles('**/pubspec.lock', '**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-flutter-gradle-
+      - name: Clean & Recreate Android Project
+        run: |
+          rm -rf android
+          flutter create --project-name aasan_ai --org com.example.aasan_ai --platforms=android .
+
+      - name: Update Kotlin Gradle Plugin
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          settings_path = "android/settings.gradle"
+          if os.path.exists(settings_path):
+              with open(settings_path, "r", encoding="utf-8") as f:
+                  s = f.read()
+              s = re.sub(
+                  r'(id\s+"org\.jetbrains\.kotlin\.android"\s+version\s+")[^"]+(")',
+                  r'\g<1>2.2.0\2',
+                  s,
+              )
+              s = re.sub(
+                  r"(id\s+'org\.jetbrains\.kotlin\.android'\s+version\s+')[^']+(')",
+                  r"\g<1>2.2.0\2",
+                  s,
+              )
+              with open(settings_path, "w", encoding="utf-8") as f:
+                  f.write(s)
+
+          build_path = "android/build.gradle"
+          if os.path.exists(build_path):
+              with open(build_path, "r", encoding="utf-8") as f:
+                  b = f.read()
+              b = re.sub(
+                  r"(ext\.kotlin_version\s*=\s*['\"])[^'\"]+(['\"])",
+                  r"\g<1>2.2.0\2",
+                  b,
+              )
+              with open(build_path, "w", encoding="utf-8") as f:
+                  f.write(b)
+          EOF
+
+      - name: Set Android SDK 36 and minSdk 24
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          for app_gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              if os.path.exists(app_gradle):
+                  with open(app_gradle, "r", encoding="utf-8") as f:
+                      g = f.read()
+
+                  g = re.sub(r"flutter\.compileSdkVersion", "36", g)
+                  g = re.sub(r"flutter\.targetSdkVersion", "36", g)
+                  g = re.sub(r"flutter\.minSdkVersion", "24", g)
+
+                  g = re.sub(r"(compileSdk\s*=?\s*)\d+", r"\g<1>36", g)
+                  g = re.sub(r"(compileSdkVersion\s+)\d+", r"\g<1>36", g)
+                  g = re.sub(r"(minSdkVersion\s+)\d+", r"\g<1>24", g)
+                  g = re.sub(r"(minSdk\s*=?\s*)\d+", r"\g<1>24", g)
+
+                  if "minSdk" not in g:
+                      g = re.sub(
+                          r"(defaultConfig\s*\{)",
+                          r"\1\n        minSdk = 24",
+                          g,
+                          count=1,
+                      )
+
+                  with open(app_gradle, "w", encoding="utf-8") as f:
+                      f.write(g)
+          EOF
+
+      - name: Configure AndroidManifest
+        run: |
+          python3 - << 'EOF'
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+              </queries>
+
+              <application"""
+
+          if "android.permission.RECORD_AUDIO" not in content and "<application" in content:
+              content = content.replace("<application", perms, 1)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+          EOF
 
       - name: Get Dependencies
         run: flutter pub get
 
-      - name: Fix Android SDK & Kotlin Version
-        run: |
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/minSdkVersion .*/minSdkVersion 21/' android/app/build.gradle
-            sed -i 's/minSdk = .*/minSdk = 21/' android/app/build.gradle
-          fi
-          if [ -f "android/build.gradle" ]; then
-            sed -i "s/ext.kotlin_version = .*/ext.kotlin_version = '1.9.24'/" android/build.gradle
-          fi
-          if [ -f "android/settings.gradle" ]; then
-            sed -i -E 's/(id "org.jetbrains.kotlin.android" version ")[^"]+(")/\11.9.24\2/g' android/settings.gradle
-            sed -i -E "s/(id 'org.jetbrains.kotlin.android' version ')[^']+(')/\11.9.24\2/g" android/settings.gradle
-          fi
-
       - name: Build APK
-        run: flutter build apk --release --no-tree-shake-icons
+        run: flutter build apk --release
         env:
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx2560m -XX:MaxMetaspaceSize=512m"
+          ORG_GRADLE_PROJECT_jvmargs: "-Xmx4g -XX:MaxMetaspaceSize=512m"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
