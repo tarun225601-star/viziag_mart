@@ -28,7 +28,21 @@ jobs:
       - name: Clean & Recreate Android Project
         run: |
           rm -rf android
-          flutter create --project-name aasan_ai --org com.example.aasan_ai --platforms=android .
+          flutter create --project-name viziag_mart --org com.faridabad.viziag_mart --platforms=android .
+
+      - name: Set App Display Name
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  m = f.read()
+              m = re.sub(r'android:label="[^"]*"', 'android:label="Viziag Mart"', m)
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(m)
+          EOF
 
       - name: Update Kotlin Gradle Plugin
         run: |
