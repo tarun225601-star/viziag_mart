@@ -27,14 +27,13 @@ jobs:
             flutter create . --platforms=android
           fi
 
-          if [ -f android/app/build.gradle ]; then
+          if [ -f "android/app/build.gradle" ]; then
             sed -i 's/minSdkVersion .*/minSdkVersion 21/' android/app/build.gradle
             sed -i 's/minSdk = .*/minSdk = 21/' android/app/build.gradle
           fi
 
           mkdir -p android/app/src/main/res/values
-          if [ ! -f android/app/src/main/res/values/styles.xml ]; then
-            cat << 'EOF' > android/app/src/main/res/values/styles.xml
+          cat << 'EOF' > android/app/src/main/res/values/styles.xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
@@ -45,14 +44,25 @@ jobs:
     </style>
 </resources>
 EOF
-          fi
 
-          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            mkdir -p "android/app/src/main/res/$d"
-            if [ ! -f "android/app/src/main/res/$d/ic_launcher.png" ]; then
-              printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82' > "android/app/src/main/res/$d/ic_launcher.png"
-            fi
-          done
+          python3 - << 'PYEOF'
+import os, zlib, struct
+
+def make_png(path):
+    w, h = 1, 1
+    raw = b'\x00\xff\xff\xff'
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(png)
+
+for d in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
+    p = os.path.join('android/app/src/main/res', d, 'ic_launcher.png')
+    if not os.path.exists(p):
+        make_png(p)
+PYEOF
 
       - name: Build APK
         run: flutter build apk --release
