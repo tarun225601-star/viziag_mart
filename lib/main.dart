@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -97,7 +98,7 @@ class MainChatAndAdminScreen extends StatefulWidget {
 }
 
 class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
-  int _selectedIndex = 0; // 0 = Chat, 1 = My Orders (ग्राहक), 2 = Admin
+  int _selectedIndex = 0; // 0 = Chat, 1 = मेरे ऑर्डर, 2 = Admin
   int _adminSubTab = 0; // 0 = मंडी खरीद (Total), 1 = ग्राहक बॉक्स (Packing)
 
   final TextEditingController _msgController = TextEditingController();
@@ -108,11 +109,13 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
   bool _isListening = false;
   bool _speechAvailable = false;
+  Timer? _silenceTimer;
+  String _lastSpokenWords = '';
 
   final List<ChatBubble> _messages = [
     ChatBubble(
       text:
-          'नमस्ते! बोलकर या लिखकर ऑर्डर बताइए, जैसे: "2 किलो आलू, 1 किलो प्याज, 500 ग्राम टमाटर"।',
+          'नमस्ते! लंबा वाक्य भी बोल सकते हैं या लिख सकते हैं—जैसे "2 किलो आलू 1.5 किलो प्याज और 500 ग्राम टमाटर"। 10 सेकंड चुप रहने पर माइक अपने आप बंद होकर ऑर्डर जोड़ देगा।',
       isUser: false,
     ),
   ];
@@ -128,7 +131,13 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
   Future<void> _initVoice() async {
     try {
-      _speechAvailable = await _speech.initialize();
+      _speechAvailable = await _speech.initialize(
+        onStatus: (status) {
+          if ((status == 'done' || status == 'notListening') && _isListening) {
+            _resetSilenceTimer();
+          }
+        },
+      );
       await _tts.setLanguage('hi-IN');
       await _tts.setSpeechRate(0.95);
     } catch (_) {
@@ -158,12 +167,92 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
     );
   }
 
+  /// हिंदी अंक (०-९) और शब्दों वाली मात्राओं को मानक नंबर में बदलता है
+  String _normalizeTextForParsing(String input) {
+    var text = input.toLowerCase();
+
+    const devDigits = {
+      '०': '0',
+      '१': '1',
+      '२': '2',
+      '३': '3',
+      '४': '4',
+      '५': '5',
+      '६': '6',
+      '७': '7',
+      '८': '8',
+      '९': '9',
+    };
+    devDigits.forEach((k, v) {
+      text = text.replaceAll(k, v);
+    });
+
+    // "सवा दो", "साढ़े तीन", "पौने दो" जैसे शब्दों को संख्या में बदलें
+    text = text.replaceAllMapped(
+      RegExp(r'\b(सवा|sawa)\s+(एक|ek|1)\b', caseSensitive: false),
+      (_) => ' 1.25 ',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(सवा|sawa)\s+(दो|do|2)\b', caseSensitive: false),
+      (_) => ' 2.25 ',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(साढ़े|sadhe)\s+(एक|ek|1)\b', caseSensitive: false),
+      (_) => ' 1.5 ',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(साढ़े|sadhe)\s+(दो|do|2)\b', caseSensitive: false),
+      (_) => ' 2.5 ',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(साढ़े|sadhe)\s+(तीन|teen|3)\b', caseSensitive: false),
+      (_) => ' 3.5 ',
+    );
+
+    final wordToNum = <RegExp, String>{
+      RegExp(r'\b(एक|ek|one)\b', caseSensitive: false): ' 1 ',
+      RegExp(r'\b(दो|do|two)\b', caseSensitive: false): ' 2 ',
+      RegExp(r'\b(तीन|teen|three)\b', caseSensitive: false): ' 3 ',
+      RegExp(r'\b(चार|char|four)\b', caseSensitive: false): ' 4 ',
+      RegExp(r'\b(पांच|पाँच|panch|paanch|five)\b', caseSensitive: false):
+          ' 5 ',
+      RegExp(r'\b(छह|छः|chhah|chhe|six)\b', caseSensitive: false): ' 6 ',
+      RegExp(r'\b(सात|saat|seven)\b', caseSensitive: false): ' 7 ',
+      RegExp(r'\b(आठ|aath|eight)\b', caseSensitive: false): ' 8 ',
+      RegExp(r'\b(नौ|nau|nine)\b', caseSensitive: false): ' 9 ',
+      RegExp(r'\b(दस|das|ten)\b', caseSensitive: false): ' 10 ',
+      RegExp(r'\b(पाव|pav|pao|quarter)\b', caseSensitive: false): ' 0.25 ',
+      RegExp(r'\b(आधा|आधी|aadha|aadhi|half)\b', caseSensitive: false):
+          ' 0.5 ',
+      RegExp(r'\b(पौना|pauna|paune)\b', caseSensitive: false): ' 0.75 ',
+      RegExp(r'\b(डेढ़|dedh)\b', caseSensitive: false): ' 1.5 ',
+      RegExp(r'\b(ढाई|dhai)\b', caseSensitive: false): ' 2.5 ',
+    };
+
+    wordToNum.forEach((pattern, replacement) {
+      text = text.replaceAllMapped(pattern, (_) => replacement);
+    });
+
+    // चिह्न और जोड़ने वाले शब्द हटाकर साफ़ स्पेस बनाएं
+    text = text.replaceAll(
+      RegExp(
+        r'[,;:\n\r\t\-–—/\\+|&()\[\]{}!?।]+|\b(और|aur|and|तथा|भी|रख|रखो|दे|दो|देना|ले|लो|लेना|डाल|डालो|डालना|मंगाना|मंगवाना|चाहिए|भाई|भैया|जी|ऑर्डर|करो|करना)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+
+    text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return text;
+  }
+
   String _normalizeItemName(String raw) {
-    final cleaned = raw
+    var cleaned = raw
         .toLowerCase()
         .replaceAll(
           RegExp(
-            r'\b(किलो|kg|kgs|ग्राम|gm|gram|आइटम|सामान|और|का|की|के|लेना|देना|चाहिए|ऑर्डर|बॉक्स|ग्राहक)\b',
+            r'\b(किलो|kilo|kg|kgs|ग्राम|gram|grams|gm|gms|आइटम|सामान|का|की|के|को|से|में|है|हैं)\b',
+            caseSensitive: false,
           ),
           ' ',
         )
@@ -176,12 +265,14 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
     if (cleaned.contains('आलू') ||
         cleaned.contains('aloo') ||
+        cleaned.contains('aalu') ||
         cleaned.contains('potato')) {
       return 'आलू';
     }
     if (cleaned.contains('प्याज') ||
         cleaned.contains('प्याज़') ||
         cleaned.contains('pyaz') ||
+        cleaned.contains('pyaaz') ||
         cleaned.contains('onion')) {
       return 'प्याज';
     }
@@ -190,11 +281,20 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
         cleaned.contains('tomato')) {
       return 'टमाटर';
     }
-    if (cleaned.contains('गोभी') || cleaned.contains('gobhi')) {
-      return 'गोभी';
-    }
-    if (cleaned.contains('मटर') || cleaned.contains('matar')) {
+    if (cleaned.contains('मटर') ||
+        cleaned.contains('matar') ||
+        cleaned.contains('pea')) {
       return 'मटर';
+    }
+    if (cleaned.contains('धनिया') ||
+        cleaned.contains('dhaniya') ||
+        cleaned.contains('coriander')) {
+      return 'धनिया';
+    }
+    if (cleaned.contains('गोभी') ||
+        cleaned.contains('gobhi') ||
+        cleaned.contains('gobi')) {
+      return 'गोभी';
     }
     if (cleaned.contains('सेब') || cleaned.contains('apple')) {
       return 'सेब';
@@ -202,36 +302,72 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
     if (cleaned.contains('केला') || cleaned.contains('banana')) {
       return 'केला';
     }
-    return cleaned;
+    if (cleaned.contains('अदरक') ||
+        cleaned.contains('adrak') ||
+        cleaned.contains('ginger')) {
+      return 'अदरक';
+    }
+    if (cleaned.contains('लहसुन') ||
+        cleaned.contains('lahsun') ||
+        cleaned.contains('garlic')) {
+      return 'लहसुन';
+    }
+    if (cleaned.contains('मिर्च') ||
+        cleaned.contains('mirch') ||
+        cleaned.contains('chilli') ||
+        cleaned.contains('chili')) {
+      return 'मिर्च';
+    }
+    if (cleaned.contains('भिंडी') ||
+        cleaned.contains('bhindi') ||
+        cleaned.contains('okra')) {
+      return 'भिंडी';
+    }
+
+    final words = cleaned.split(' ');
+    return words
+        .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
   }
 
+  /// किसी भी लंबे वाक्य में से संख्या + आइटम के टुकड़े छांटकर सूची बनाता है
   List<OrderLineItem> _parseOrderFromInput(String input) {
-    final parts = input.split(RegExp(r',|\n|और|\+|&'));
+    final normalized = _normalizeTextForParsing(input);
+    if (normalized.isEmpty) return [];
+
+    final numMatches =
+        RegExp(r'(?:^|\s)(\d+(?:\.\d+)?)').allMatches(normalized).toList();
+
     final Map<String, double> totals = {};
 
-    for (final part in parts) {
-      final seg = part.trim();
-      if (seg.isEmpty) continue;
-
-      double qty = 1.0;
-      final numMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(seg);
-      if (numMatch != null) {
-        qty = double.tryParse(numMatch.group(1)!) ?? 1.0;
+    if (numMatches.isEmpty) {
+      final name = _normalizeItemName(normalized);
+      if (name.isNotEmpty) {
+        totals[name] = (totals[name] ?? 0.0) + 1.0;
       }
+      return totals.entries
+          .map((e) => OrderLineItem(name: e.key, kg: e.value))
+          .toList();
+    }
 
-      if (RegExp(r'\b(आधा|half)\b', caseSensitive: false).hasMatch(seg) &&
-          numMatch == null) {
-        qty = 0.5;
-      }
+    for (int i = 0; i < numMatches.length; i++) {
+      final startIdx = numMatches[i].start;
+      final endIdx = (i + 1 < numMatches.length)
+          ? numMatches[i + 1].start
+          : normalized.length;
+      final chunk = normalized.substring(startIdx, endIdx).trim();
+      if (chunk.isEmpty) continue;
 
-      final lowerSeg = seg.toLowerCase();
-      if (lowerSeg.contains('ग्राम') ||
-          lowerSeg.contains('gram') ||
-          RegExp(r'\bgm\b').hasMatch(lowerSeg)) {
+      final qtyMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(chunk);
+      double qty =
+          qtyMatch != null ? (double.tryParse(qtyMatch.group(1)!) ?? 1.0) : 1.0;
+
+      if (RegExp(r'\b(ग्राम|gram|grams|gm|gms)\b', caseSensitive: false)
+          .hasMatch(chunk)) {
         qty = qty / 1000.0;
       }
 
-      final itemName = _normalizeItemName(seg);
+      final itemName = _normalizeItemName(chunk);
       if (itemName.isNotEmpty && qty > 0) {
         totals[itemName] = (totals[itemName] ?? 0.0) + qty;
       }
@@ -252,6 +388,36 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
         .toList();
   }
 
+  /// 10 सेकंड साइलेंस टाइमर (बोलते रहने पर रीसेट, 10 सेकंड चुप रहने पर अपने आप बंद)
+  void _resetSilenceTimer() {
+    _silenceTimer?.cancel();
+    _silenceTimer = Timer(const Duration(seconds: 10), () async {
+      await _finishListeningAndSend();
+    });
+  }
+
+  Future<void> _finishListeningAndSend() async {
+    _silenceTimer?.cancel();
+    if (!_isListening && _lastSpokenWords.trim().isEmpty) return;
+
+    try {
+      await _speech.stop();
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() => _isListening = false);
+    }
+
+    final textToSend = (_msgController.text.trim().isNotEmpty
+        ? _msgController.text.trim()
+        : _lastSpokenWords.trim());
+    _lastSpokenWords = '';
+
+    if (textToSend.isNotEmpty) {
+      await _sendMessage(textToSend);
+    }
+  }
+
   Future<void> _sendMessage(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -267,7 +433,7 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
     if (parsedItems.isEmpty) {
       reply =
-          'समझ नहीं आया—कृपया सामान और मात्रा लिखें, जैसे: "1 किलो आलू, 2 किलो प्याज"।';
+          'समझ नहीं आया—कृपया सामान और मात्रा लिखें या बोलें, जैसे: "2 किलो आलू 1 किलो प्याज"।';
     } else {
       final boxNumber = _orderBoxes.length + 1;
       final newBox = CustomerOrderBox(
@@ -284,7 +450,7 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
           .map((item) => '${item.name}: ${_formatKg(item.kg)} किलो')
           .join(', ');
       reply =
-          '${newBox.customerLabel} दर्ज हो गया ($summary)। आप "मेरे ऑर्डर" टैब में अपना हिसाब देख सकते हैं।';
+          '${newBox.customerLabel} दर्ज हो गया ($summary)। "मेरे ऑर्डर" और "Admin" में जुड़ गया है।';
     }
 
     setState(() {
@@ -299,13 +465,18 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
   Future<void> _toggleMic() async {
     if (_isListening) {
-      await _speech.stop();
-      setState(() => _isListening = false);
+      await _finishListeningAndSend();
       return;
     }
 
     if (!_speechAvailable) {
-      _speechAvailable = await _speech.initialize();
+      _speechAvailable = await _speech.initialize(
+        onStatus: (status) {
+          if ((status == 'done' || status == 'notListening') && _isListening) {
+            _resetSilenceTimer();
+          }
+        },
+      );
     }
 
     if (!_speechAvailable) {
@@ -317,19 +488,25 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
       return;
     }
 
+    _lastSpokenWords = '';
     setState(() => _isListening = true);
+    _resetSilenceTimer();
+
     await _speech.listen(
       localeId: 'hi_IN',
+      listenMode: stt.ListenMode.dictation,
+      listenFor: const Duration(seconds: 150),
+      pauseFor: const Duration(seconds: 10),
+      partialResults: true,
       onResult: (result) {
-        _msgController.text = result.recognizedWords;
-        _msgController.selection = TextSelection.fromPosition(
-          TextPosition(offset: _msgController.text.length),
-        );
-        if (result.finalResult) {
-          setState(() => _isListening = false);
-          if (result.recognizedWords.trim().isNotEmpty) {
-            _sendMessage(result.recognizedWords);
-          }
+        final words = result.recognizedWords.trim();
+        if (words.isNotEmpty) {
+          _lastSpokenWords = words;
+          _msgController.text = words;
+          _msgController.selection = TextSelection.fromPosition(
+            TextPosition(offset: _msgController.text.length),
+          );
+          _resetSilenceTimer();
         }
       },
     );
@@ -403,7 +580,7 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            hintText: 'जैसे: 2 किलो आलू, 1 किलो प्याज',
+            hintText: 'जैसे: 2 किलो आलू 1 किलो प्याज',
           ),
         ),
         actions: [
@@ -446,6 +623,7 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
 
   @override
   void dispose() {
+    _silenceTimer?.cancel();
     _msgController.dispose();
     _scrollController.dispose();
     _speech.stop();
@@ -508,6 +686,28 @@ class _MainChatAndAdminScreenState extends State<MainChatAndAdminScreen> {
   Widget _buildGeminiChatTab() {
     return Column(
       children: [
+        if (_isListening)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            color: const Color(0xFFE8F5E9),
+            child: const Row(
+              children: [
+                Icon(Icons.mic, size: 18, color: Colors.red),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'सुन रहा हूँ... बोलते रहें (10 सेकंड तक न बोलने पर अपने आप बंद होगा)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1B5E20),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: ListView.builder(
             controller: _scrollController,
